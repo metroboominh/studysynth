@@ -1,0 +1,342 @@
+{
+  "info": {
+    "name": "StudySynth API",
+    "description": "AI-Powered Learning Platform — RAG-based study assistant",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000",
+      "type": "string"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "user_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "course_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "note_id",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "1. Auth",
+      "item": [
+        {
+          "name": "1.1 Register",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    var json = pm.response.json();",
+                  "    pm.collectionVariables.set('user_id', json.id);",
+                  "    pm.test('User registered successfully', function () {",
+                  "        pm.expect(json.email).to.eql('test@studysynth.com');",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"test@studysynth.com\",\n  \"password\": \"test12345\",\n  \"full_name\": \"Test User\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/register",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "register"]
+            }
+          }
+        },
+        {
+          "name": "1.2 Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    var json = pm.response.json();",
+                  "    pm.collectionVariables.set('token', json.access_token);",
+                  "    pm.test('Login successful — token saved', function () {",
+                  "        pm.expect(json.access_token).to.be.a('string');",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"test@studysynth.com\",\n  \"password\": \"test12345\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/login",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "login"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Courses",
+      "item": [
+        {
+          "name": "2.1 Create Course",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    var json = pm.response.json();",
+                  "    pm.collectionVariables.set('course_id', json.id);",
+                  "    pm.test('Course created — ID saved', function () {",
+                  "        pm.expect(json.title).to.eql('Machine Learning 101');",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Machine Learning 101\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/courses/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "courses", ""]
+            }
+          }
+        },
+        {
+          "name": "2.2 List Courses",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/courses/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "courses", ""]
+            }
+          }
+        },
+        {
+          "name": "2.3 Get Course by ID",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/courses/{{course_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "courses", "{{course_id}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Notes",
+      "item": [
+        {
+          "name": "3.1 Upload Note (PDF)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 202) {",
+                  "    var json = pm.response.json();",
+                  "    pm.collectionVariables.set('note_id', json.note_id);",
+                  "    pm.test('Note uploaded — ID saved, processing started', function () {",
+                  "        pm.expect(json.status).to.eql('processing');",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "course_id",
+                  "value": "{{course_id}}",
+                  "type": "text"
+                },
+                {
+                  "key": "title",
+                  "value": "Lecture 1 - Introduction to ML",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "",
+                  "description": "Select a PDF file here"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/notes/upload",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "notes", "upload"]
+            }
+          }
+        },
+        {
+          "name": "3.2 List Notes for Course",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/notes/?course_id={{course_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "notes", ""],
+              "query": [
+                { "key": "course_id", "value": "{{course_id}}" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "3.3 Get Note by ID",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/notes/{{note_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "notes", "{{note_id}}"]
+            }
+          }
+        },
+        {
+          "name": "3.4 Get Note Summary (RAG)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/notes/{{note_id}}/summary",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "notes", "{{note_id}}", "summary"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Quizzes",
+      "item": [
+        {
+          "name": "4.1 Generate Quiz (RAG)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"course_id\": {{course_id}},\n  \"note_ids\": [{{note_id}}],\n  \"num_mcq\": 5,\n  \"num_tf\": 3\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/quizzes/generate",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "quizzes", "generate"]
+            }
+          }
+        },
+        {
+          "name": "4.2 List Quizzes for Course",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/quizzes/?course_id={{course_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "quizzes", ""],
+              "query": [
+                { "key": "course_id", "value": "{{course_id}}" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Health",
+      "item": [
+        {
+          "name": "5.1 Root",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/",
+              "host": ["{{base_url}}"],
+              "path": [""]
+            }
+          }
+        },
+        {
+          "name": "5.2 Health Check",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/health",
+              "host": ["{{base_url}}"],
+              "path": ["health"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -33,6 +33,7 @@ backend/
 │   ├── tasks/
 │   │   └── ingestion.py        # Celery ingestion pipeline (5 stages)
 │   └── main.py                 # FastAPI app entry point
+├── docker-compose.yml          # PostgreSQL & Redis containers
 ├── alembic.ini                 # Alembic config
 ├── requirements.txt            # Python dependencies
 ├── .env.example                # Environment variable template
@@ -111,42 +112,162 @@ PDF Upload ──► S3 ──► Celery Task
 
 ### 1. Prerequisites
 
-- Python 3.11+
-- PostgreSQL 15+
-- Redis 7+
-- AWS S3 bucket
-- OpenAI API key
-- Pinecone account & API key
+- **Python 3.9+**
+- **Docker & Docker Compose** — [Install Docker Desktop](https://www.docker.com/products/docker-desktop/)
+- **AWS Account** — for S3 file storage
+- **OpenAI Account** — for GPT-4o-mini & embeddings
+- **Pinecone Account** — for vector database (free tier works)
 
-### 2. Setup
+### 2. Clone & Install
 
 ```bash
+cd backend
+
 # Create virtual environment
 python -m venv venv
-source venv/bin/activate
+source venv/bin/activate        # macOS / Linux
+# venv\Scripts\activate         # Windows
 
 # Install dependencies
 pip install -r requirements.txt
+```
 
-# Copy env template and fill in your values
+### 3. Start PostgreSQL & Redis (Docker)
+
+```bash
+docker compose up -d
+```
+
+This spins up:
+
+| Service       | Container             | Port             |
+| ------------- | --------------------- | ---------------- |
+| PostgreSQL 16 | `studysynth-postgres` | `localhost:5432` |
+| Redis 7       | `studysynth-redis`    | `localhost:6379` |
+
+Verify they're running:
+
+```bash
+docker compose ps
+# Both should show status "healthy"
+```
+
+### 4. Configure Environment Variables
+
+```bash
 cp .env.example .env
+```
 
-# Run database migrations
-alembic upgrade head
+Open `.env` and fill in the following values:
 
-# Start the API server
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+#### Database & Redis (pre-set for Docker — no changes needed)
 
-# Start Celery worker (separate terminal)
+```env
+DATABASE_URL=postgresql+asyncpg://postgres:password@localhost:5432/studysynth
+DATABASE_URL_SYNC=postgresql+psycopg2://postgres:password@localhost:5432/studysynth
+CELERY_BROKER_URL=redis://localhost:6379/0
+CELERY_RESULT_BACKEND=redis://localhost:6379/1
+```
+
+#### AWS S3
+
+1. Go to [AWS IAM Console](https://console.aws.amazon.com/iam/) → Create a user with `AmazonS3FullAccess` policy
+2. Under the user's **Security Credentials** tab → Create an **Access Key** (choose "Application running outside AWS")
+3. Go to [S3 Console](https://s3.console.aws.amazon.com/s3/) → **Create a bucket**
+
+```env
+AWS_ACCESS_KEY_ID=AKIA...
+AWS_SECRET_ACCESS_KEY=wJal...
+AWS_S3_BUCKET_NAME=your-bucket-name
+AWS_S3_REGION=ap-southeast-1
+```
+
+#### OpenAI
+
+1. Go to [platform.openai.com/api-keys](https://platform.openai.com/api-keys)
+2. Click **"+ Create new secret key"** and copy it
+
+```env
+OPENAI_API_KEY=sk-proj-...
+```
+
+#### Pinecone
+
+1. Go to [app.pinecone.io](https://app.pinecone.io/) → Sign up (free tier available)
+2. Copy your **API Key** from the API Keys page
+3. **Create an Index**: name = `studysynth-notes`, dimensions = `1536`, metric = `cosine`, type = Serverless
+
+```env
+PINECONE_API_KEY=pcsk_...
+PINECONE_INDEX_NAME=studysynth-notes
+PINECONE_ENVIRONMENT=us-east-1
+```
+
+#### Auth Secret
+
+Generate a random secret key:
+
+```bash
+openssl rand -hex 32
+```
+
+```env
+SECRET_KEY=<paste-generated-key-here>
+```
+
+### 5. Run the Backend
+
+You need **two terminals** running side by side:
+
+**Terminal 1 — API Server:**
+
+```bash
+cd backend && source venv/bin/activate
+uvicorn app.main:app --reload --port 8000
+```
+
+**Terminal 2 — Celery Worker** (processes PDF uploads in background):
+
+```bash
+cd backend && source venv/bin/activate
 celery -A app.core.celery_app worker --loglevel=info
 ```
 
-### 3. Interactive API Docs
+### 6. Test the API
 
-Once running, visit:
+- **Swagger UI**: [http://localhost:8000/docs](http://localhost:8000/docs)
+- **ReDoc**: [http://localhost:8000/redoc](http://localhost:8000/redoc)
+- **Postman**: Import `StudySynth_API.postman_collection.json` from this directory
 
-- **Swagger UI**: http://localhost:8000/docs
-- **ReDoc**: http://localhost:8000/redoc
+#### Quick Test Flow
+
+1. `POST /api/v1/auth/register` — create a user
+2. `POST /api/v1/auth/login` — get JWT token
+3. `POST /api/v1/courses/` — create a course
+4. `POST /api/v1/notes/upload` — upload a PDF (triggers ingestion pipeline)
+5. `GET /api/v1/notes/{id}` — poll status until `"status": "ready"`
+6. `GET /api/v1/notes/{id}/summary` — generate AI summary
+7. `POST /api/v1/quizzes/generate` — generate quiz questions from notes
+
+## Common Commands
+
+```bash
+# Start Docker services
+docker compose up -d
+
+# Stop Docker services (data persists)
+docker compose down
+
+# Full reset — deletes all database & Redis data
+docker compose down -v && docker compose up -d
+
+# Reset Pinecone vectors only
+source venv/bin/activate && python -c "
+from app.services.pinecone_service import _get_index
+_get_index().delete(delete_all=True)
+print('Pinecone reset complete')
+"
+```
 
 ## Design Decisions
 
@@ -159,3 +280,5 @@ Once running, visit:
 4. **Concept Score Filtering**: Quiz generation filters Pinecone results by `concept_score >= 7` to focus on the most important concepts.
 
 5. **Lazy Summary Generation**: Summaries are generated on first request and cached in the database for subsequent calls.
+
+6. **Docker for Infrastructure**: PostgreSQL and Redis run in Docker containers for easy setup and reproducible environments across machines.

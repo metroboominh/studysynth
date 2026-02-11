@@ -14,7 +14,7 @@ from app.core.security import get_current_user
 from app.models.models import Course, Note, NoteContent, NoteStatus, Summary, User
 from app.schemas.schemas import NoteResponse, NoteUploadResponse, SummaryResponse
 from app.services.s3_service import upload_file_to_s3
-from app.services.openai_service import generate_summary
+from app.services.openai_service import async_generate_summary
 from app.tasks.ingestion import process_note
 
 router = APIRouter(prefix="/notes", tags=["Notes"])
@@ -185,7 +185,7 @@ async def get_note_summary(
         )
 
     # Generate summary via OpenAI
-    summary_text = generate_summary(note_content.full_text_markdown)
+    summary_text = await async_generate_summary(note_content.full_text_markdown)
 
     # Persist the summary
     summary = Summary(

@@ -13,8 +13,8 @@ from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.models import Course, Note, Quiz, User, quiz_notes
 from app.schemas.schemas import QuizGenerateRequest, QuizGenerateResponse
-from app.services.openai_service import embed_single, generate_quiz
-from app.services.pinecone_service import query_vectors
+from app.services.openai_service import async_embed_single, async_generate_quiz
+from app.services.pinecone_service import async_query_vectors
 
 router = APIRouter(prefix="/quizzes", tags=["Quizzes"])
 
@@ -69,14 +69,14 @@ async def generate_quiz_endpoint(
     # ── Build query for Pinecone ─────────────────────────
     # Use a representative query to fetch relevant chunks
     query_text = f"Key concepts and important topics from notes: {', '.join(n.title for n in notes)}"
-    query_embedding = embed_single(query_text)
+    query_embedding = await async_embed_single(query_text)
 
     # ── Pinecone search filtered by note_ids ─────────────
     pinecone_filter = {
         "note_id": {"$in": payload.note_ids},
     }
 
-    matches = query_vectors(
+    matches = await async_query_vectors(
         query_embedding=query_embedding,
         top_k=50,  # fetch plenty, we'll filter by concept_score
         filter_dict=pinecone_filter,
@@ -117,8 +117,8 @@ async def generate_quiz_endpoint(
             detail="No text content found in indexed chunks",
         )
 
-    # ── Generate quiz via OpenAI ─────────────────────────
-    questions = generate_quiz(
+    # ── Generate quiz via OpenAI (MCQ + T/F in parallel) ─
+    questions = await async_generate_quiz(
         context_chunks=context_chunks,
         num_mcq=payload.num_mcq,
         num_tf=payload.num_tf,

@@ -2,6 +2,8 @@
 Pinecone vector database service — upsert and query operations.
 """
 
+import asyncio
+import functools
 from typing import Dict, List, Optional
 
 from pinecone import Pinecone, ServerlessSpec
@@ -91,3 +93,21 @@ def delete_vectors_by_note(note_id: int) -> None:
     index = _get_index()
     # Use metadata filter to find and delete
     index.delete(filter={"note_id": {"$eq": note_id}})
+
+
+async def async_query_vectors(
+    query_embedding: List[float],
+    top_k: int = 20,
+    filter_dict: Optional[Dict] = None,
+) -> List[dict]:
+    """Async wrapper: runs Pinecone query in a thread pool to avoid blocking the event loop."""
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(
+        None,
+        functools.partial(
+            query_vectors,
+            query_embedding=query_embedding,
+            top_k=top_k,
+            filter_dict=filter_dict,
+        ),
+    )

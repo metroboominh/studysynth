@@ -46,6 +46,10 @@ export default function DashboardPage() {
   const [deletingCourse, setDeletingCourse] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
   const dropdownRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -155,7 +159,7 @@ export default function DashboardPage() {
 
     setDeletingCourse(true);
     try {
-      const res = await fetch(`${API_BASE}/courses/${selectedCourse.title}`, {
+      const res = await fetch(`${API_BASE}/courses/${selectedCourse.id}`, {
         method: "DELETE",
         headers: authHeaders(),
       });
@@ -170,6 +174,49 @@ export default function DashboardPage() {
       // silently fail
     } finally {
       setDeletingCourse(false);
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    if (!selectedCourse) {
+      setUploadError("Please select a course first.");
+      return;
+    }
+
+    const token = localStorage.getItem("token");
+    if (!token) { router.push("/login"); return; }
+
+    setUploading(true);
+    setUploadError(null);
+    try {
+      const formData = new FormData();
+      formData.append("course_id", String(selectedCourse.id));
+      formData.append("title", file.name.replace(/\.[^.]+$/, ""));
+      formData.append("file", file);
+
+      const res = await fetch(`${API_BASE}/notes/upload`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+
+      if (res.status === 401) { localStorage.removeItem("token"); router.push("/login"); return; }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setUploadError(err.detail ?? "Upload failed.");
+        return;
+      }
+
+      // Navigate to the course page so the user can see the uploaded note
+      router.push(`/course/${selectedCourse.id}`);
+    } catch {
+      setUploadError("Network error. Please try again.");
+    } finally {
+      setUploading(false);
     }
   };
 
@@ -363,10 +410,27 @@ export default function DashboardPage() {
                 </div>
                 <p className="text-base font-bold text-white">Upload Materials</p>
                 <p className="text-sm text-zinc-500 leading-relaxed">Upload and drag files here or click to browse.</p>
-                <button type="button" className="mt-1 px-6 py-2.5 rounded-lg border border-zinc-600 text-sm text-white hover:bg-zinc-800 transition font-medium">Browse Files</button>
-                <p className="text-xs text-zinc-600 flex-wrap justify-center flex gap-2">
-                  <span>📄 PDF, PPT</span><span>🎵 MP3, M4A, WAV</span>
-                </p>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".pdf,.ppt,.pptx,.mp3,.m4a,.wav"
+                  className="hidden"
+                  onChange={handleFileChange}
+                />
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="mt-1 px-6 py-2.5 rounded-lg border border-zinc-600 text-sm text-white hover:bg-zinc-800 transition font-medium disabled:opacity-50"
+                >
+                  {uploading ? "Uploading…" : "Browse Files"}
+                </button>
+                {uploadError && <p className="text-xs text-red-400">{uploadError}</p>}
+                {!uploadError && (
+                  <p className="text-xs text-zinc-600 flex-wrap justify-center flex gap-2">
+                    <span>📄 PDF, PPT</span><span>🎵 MP3, M4A, WAV</span>
+                  </p>
+                )}
               </div>
 
               <div className="rounded-xl border border-zinc-700 bg-zinc-900 p-8 flex flex-col items-center gap-4 text-center">
@@ -384,7 +448,7 @@ export default function DashboardPage() {
             {/* Course Page button */}
             <button
               type="button"
-              onClick={() => { if (selectedCourse) router.push(`/course/${selectedCourse.title}`); }}
+              onClick={() => { if (selectedCourse) router.push(`/course/${selectedCourse.id}`); }}
               className={`w-full py-3.5 rounded-xl border text-sm font-bold transition ${
                 selectedCourse
                   ? "border-[#977DFF] bg-[#977DFF]/10 text-[#977DFF] hover:bg-[#977DFF]/20 cursor-pointer"

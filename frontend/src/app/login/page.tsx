@@ -149,6 +149,7 @@ export default function LoginPage() {
 
         <button
           type="button"
+          onClick={() => { window.location.href = `${API_BASE}/auth/google`; }}
           className="flex w-full items-center justify-center gap-3 rounded-md border border-zinc-700 bg-transparent py-3.5 text-sm font-medium text-white transition-all duration-200 hover:border-zinc-500 hover:bg-white/5 active:scale-[0.98]"
         >
           <GoogleIcon className="h-5 w-5 flex-shrink-0" />

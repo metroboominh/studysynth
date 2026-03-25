@@ -20,6 +20,7 @@ class UserResponse(BaseModel):
     id: int
     email: str
     full_name: Optional[str]
+    is_teacher: bool = False
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -44,11 +45,40 @@ class CourseCreate(BaseModel):
 
 class CourseResponse(BaseModel):
     id: int
-    user_id: int
     title: str
+    created_by: Optional[int]
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class CourseAvailableResponse(BaseModel):
+    id: int
+    title: str
+    created_at: datetime
+    enrolled: bool
+    member_count: int
+
+    model_config = {"from_attributes": True}
+
+
+class EnrollResponse(BaseModel):
+    course_id: int
+
+
+# ── Admin stats ───────────────────────────────────────────
+class StudentTopicStat(BaseModel):
+    topic: str
+    total: int
+    correct: int
+    accuracy: float
+
+
+class StudentStats(BaseModel):
+    user_id: int
+    full_name: Optional[str]
+    email: str
+    topic_stats: List[StudentTopicStat]
 
 
 # ═══════════════════════════════════════════════════════════
@@ -57,6 +87,7 @@ class CourseResponse(BaseModel):
 class NoteResponse(BaseModel):
     id: int
     course_id: int
+    user_id: Optional[int]
     title: str
     s3_url: Optional[str]
     status: str
@@ -113,15 +144,62 @@ class QuizGenerateRequest(BaseModel):
     note_ids: List[int] = Field(min_length=1)
     num_mcq: int = Field(default=5, ge=1, le=20)
     num_tf: int = Field(default=3, ge=1, le=20)
+    weak_topics: Optional[List[str]] = None
 
 
 class QuizGenerateResponse(BaseModel):
     quiz_id: int
     course_id: int
+    user_id: int = 0
+    note_ids: List[int] = []
     questions: List[dict]  # mix of MCQ and TrueFalse
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class QuizSubmitAnswer(BaseModel):
+    question_index: int
+    user_answer: str  # label string: "A"/"B"/"C"/"D" or "True"/"False"
+
+
+class QuizSubmitRequest(BaseModel):
+    answers: List[QuizSubmitAnswer]
+
+
+class QuizSubmitResponse(BaseModel):
+    attempt_id: int
+    score: float        # 0.0 – 1.0
+    correct: int
+    total: int
+
+
+class TopicStat(BaseModel):
+    topic: str
+    total: int
+    correct: int
+    accuracy: float
+
+
+class AttemptQuestionDetail(BaseModel):
+    question_index: int
+    topic: str
+    question: str
+    type: str                       # "mcq" or "true_false"
+    options: Optional[List[dict]]   # MCQ options, None for T/F
+    user_answer: str
+    correct_answer: str
+    is_correct: bool
+    explanation: str
+
+
+class AttemptDetail(BaseModel):
+    attempt_id: int
+    score: float
+    correct: int
+    total: int
+    completed_at: datetime
+    questions: List[AttemptQuestionDetail]
 
 
 # ═══════════════════════════════════════════════════════════

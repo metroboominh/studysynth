@@ -7,7 +7,7 @@ Provides both sync (for Celery workers) and async (for FastAPI routes) interface
 
 import asyncio
 import json
-from typing import List
+from typing import List, Optional
 
 from openai import OpenAI, AsyncOpenAI
 
@@ -168,12 +168,14 @@ Rules:
 - Include a brief explanation for each answer
 - Focus on important concepts, not trivial details
 - Vary difficulty across questions
+- Assign a short topic label (2-5 words) describing the concept the question tests
 
 Respond ONLY with valid JSON in this exact schema:
 {
   "questions": [
     {
       "type": "mcq",
+      "topic": "<short topic label>",
       "question": "<question text>",
       "options": [
         {"label": "A", "text": "<option>"},
@@ -195,12 +197,14 @@ Rules:
 - Include a brief explanation for each answer
 - Focus on important concepts, not trivial details
 - Vary difficulty across questions
+- Assign a short topic label (2-5 words) describing the concept the question tests
 
 Respond ONLY with valid JSON in this exact schema:
 {
   "questions": [
     {
       "type": "true_false",
+      "topic": "<short topic label>",
       "question": "<statement>",
       "correct_answer": true,
       "explanation": "<explanation>"
@@ -274,10 +278,16 @@ STUDY MATERIAL:
     return result.get("questions", [])
 
 
-async def async_generate_quiz(context_chunks: List[str], num_mcq: int = 5, num_tf: int = 3) -> List[dict]:
+async def async_generate_quiz(
+    context_chunks: List[str],
+    num_mcq: int = 5,
+    num_tf: int = 3,
+    weak_topics: Optional[List[str]] = None,
+) -> List[dict]:
     """
     Async: Generate quiz questions using PARALLEL calls.
     MCQ and True/False are generated simultaneously, cutting time nearly in half.
+    If weak_topics is provided, the prompt biases question generation toward those topics.
     """
     client = _get_async_openai_client()
     combined_context = "\n\n---\n\n".join(context_chunks)
@@ -285,13 +295,21 @@ async def async_generate_quiz(context_chunks: List[str], num_mcq: int = 5, num_t
     if len(combined_context) > 50000:
         combined_context = combined_context[:50000]
 
+    weak_topics_hint = ""
+    if weak_topics:
+        topics_str = ", ".join(weak_topics)
+        weak_topics_hint = (
+            f"\n\nIMPORTANT: The student has struggled with these topics: {topics_str}. "
+            "If the material covers any of these topics, prioritize generating questions about them."
+        )
+
     # Build both prompts
-    mcq_prompt = f"""Based on the following study material, generate exactly {num_mcq} Multiple Choice questions.
+    mcq_prompt = f"""Based on the following study material, generate exactly {num_mcq} Multiple Choice questions.{weak_topics_hint}
 
 STUDY MATERIAL:
 {combined_context}"""
 
-    tf_prompt = f"""Based on the following study material, generate exactly {num_tf} True/False questions.
+    tf_prompt = f"""Based on the following study material, generate exactly {num_tf} True/False questions.{weak_topics_hint}
 
 STUDY MATERIAL:
 {combined_context}"""

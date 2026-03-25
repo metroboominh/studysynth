@@ -12,7 +12,8 @@ from app.core.database import Base
 
 # Import all models so Alembic sees them
 from app.models.models import (  # noqa: F401
-    User, Course, Note, NoteContent, Quiz, Summary, quiz_notes,
+    User, Course, UserCourse, Note, NoteContent, Quiz, Summary, quiz_notes,
+    QuizAttempt, QuestionAttempt,
 )
 
 settings = get_settings()

@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
@@ -20,10 +20,18 @@ interface QuizOption {
 interface NormalizedQuestion {
   id: string;
   type: "mcq" | "true_false";
+  topic: string;
   question: string;
   options: QuizOption[];
   correct_answer: string; // label string e.g. "A" or "True"
   explanation: string;
+}
+
+interface TopicStat {
+  topic: string;
+  total: number;
+  correct: number;
+  accuracy: number;
 }
 
 // Normalize raw API questions into a uniform format
@@ -33,6 +41,7 @@ function normalizeQuestions(raw: Record<string, unknown>[]): NormalizedQuestion[
       return {
         id: String(i),
         type: "true_false",
+        topic: (q.topic as string) ?? "General",
         question: q.question as string,
         options: [{ label: "True", text: "True" }, { label: "False", text: "False" }],
         correct_answer: (q.correct_answer as boolean) ? "True" : "False",
@@ -43,12 +52,25 @@ function normalizeQuestions(raw: Record<string, unknown>[]): NormalizedQuestion[
     return {
       id: String(i),
       type: "mcq",
+      topic: (q.topic as string) ?? "General",
       question: q.question as string,
       options: (q.options as QuizOption[]),
       correct_answer: q.correct_answer as string,
       explanation: q.explanation as string,
     };
   });
+}
+
+async function fetchTopicStats(courseId: number): Promise<TopicStat[]> {
+  try {
+    const res = await fetch(`${API_BASE}/courses/${courseId}/topic-stats`, {
+      headers: authHeaders() as Record<string, string>,
+    });
+    if (!res.ok) return [];
+    return res.json();
+  } catch {
+    return [];
+  }
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -60,35 +82,58 @@ export default function QuizPage({ params }: { params: Promise<{ courseId: strin
   const courseId = parseInt(rawId, 10);
 
   const noteIds = (searchParams.get("noteIds") ?? "").split(",").filter(Boolean).map(Number);
+  const existingQuizId = searchParams.get("quizId") ? parseInt(searchParams.get("quizId")!, 10) : null;
 
   const [questions, setQuestions] = useState<NormalizedQuestion[]>([]);
+  const [quizId, setQuizId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [submitted, setSubmitted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  const hasGenerated = useRef(false);
 
   useEffect(() => {
-    if (noteIds.length === 0) {
-      setError("No notes selected.");
-      setLoading(false);
-      return;
-    }
+    if (hasGenerated.current) return;
+    hasGenerated.current = true;
 
     const token = localStorage.getItem("token");
     if (!token) { router.push("/login"); return; }
 
     const generate = async () => {
       try {
-        const res = await fetch(`${API_BASE}/quizzes/generate`, {
-          method: "POST",
-          headers: authHeaders() as Record<string, string>,
-          body: JSON.stringify({
-            course_id: courseId,
-            note_ids: noteIds,
-            num_mcq: 5,
-            num_tf: 3,
-          }),
-        });
+        let res: Response;
+
+        if (existingQuizId !== null) {
+          // Load an existing quiz by ID (retake flow)
+          res = await fetch(`${API_BASE}/quizzes/${existingQuizId}`, {
+            headers: authHeaders() as Record<string, string>,
+          });
+        } else {
+          if (noteIds.length === 0) {
+            setError("No notes selected.");
+            setLoading(false);
+            return;
+          }
+          // Fetch topic stats first to bias generation toward weak topics
+          const stats = await fetchTopicStats(courseId);
+          const weakTopics = stats
+            .filter((s) => s.total >= 3 && s.accuracy < 0.5)
+            .map((s) => s.topic);
+
+          res = await fetch(`${API_BASE}/quizzes/generate`, {
+            method: "POST",
+            headers: authHeaders() as Record<string, string>,
+            body: JSON.stringify({
+              course_id: courseId,
+              note_ids: noteIds,
+              num_mcq: 5,
+              num_tf: 3,
+              weak_topics: weakTopics.length > 0 ? weakTopics : undefined,
+            }),
+          });
+        }
 
         if (res.status === 401) {
           localStorage.removeItem("token");
@@ -103,6 +148,7 @@ export default function QuizPage({ params }: { params: Promise<{ courseId: strin
         }
 
         const data = await res.json();
+        setQuizId(data.quiz_id);
         setQuestions(normalizeQuestions(data.questions));
       } catch {
         setError("Network error. Please try again.");
@@ -120,11 +166,36 @@ export default function QuizPage({ params }: { params: Promise<{ courseId: strin
     setAnswers((prev) => ({ ...prev, [questionId]: label }));
   };
 
+  const handleSubmit = async () => {
+    if (!allAnswered || submitting) return;
+    setSubmitting(true);
+    setSubmitted(true);
+
+    // Fire-and-forget: persist the attempt; UI doesn't block on this
+    if (quizId !== null) {
+      try {
+        await fetch(`${API_BASE}/quizzes/${quizId}/submit`, {
+          method: "POST",
+          headers: authHeaders() as Record<string, string>,
+          body: JSON.stringify({
+            answers: questions.map((q) => ({
+              question_index: parseInt(q.id, 10),
+              user_answer: answers[q.id] ?? "",
+            })),
+          }),
+        });
+      } catch {
+        // Non-blocking — analytics failure shouldn't break the UX
+      }
+    }
+
+    setSubmitting(false);
+  };
+
   const allAnswered = questions.length > 0 && questions.every((q) => answers[q.id]);
   const score = submitted ? questions.filter((q) => answers[q.id] === q.correct_answer).length : 0;
   const pct = submitted && questions.length > 0 ? Math.round((score / questions.length) * 100) : 0;
 
-  // Group by type label (just show all in order, no chapter grouping since we don't have that from API)
   return (
     <div className="flex min-h-screen bg-black text-white" style={{ fontFamily: "'Poppins', sans-serif" }}>
       <div className="flex-1 flex flex-col min-h-screen">
@@ -221,13 +292,19 @@ export default function QuizPage({ params }: { params: Promise<{ courseId: strin
                         ? isCorrect ? "border-emerald-500/30 bg-emerald-500/5" : "border-red-500/30 bg-red-500/5"
                         : chosen ? "border-zinc-600 bg-zinc-900" : "border-zinc-800 bg-zinc-900"
                     }`}>
-                      <p className="text-sm font-semibold text-white leading-relaxed mb-4">
-                        <span className="text-zinc-500 mr-2">Q{qi + 1}.</span>
-                        {q.question}
-                        {q.type === "true_false" && (
-                          <span className="ml-2 text-[10px] font-bold uppercase tracking-wider text-zinc-500 bg-zinc-800 px-1.5 py-0.5 rounded">T/F</span>
-                        )}
-                      </p>
+                      {/* Question header with topic badge */}
+                      <div className="flex items-start justify-between gap-3 mb-4">
+                        <p className="text-sm font-semibold text-white leading-relaxed">
+                          <span className="text-zinc-500 mr-2">Q{qi + 1}.</span>
+                          {q.question}
+                          {q.type === "true_false" && (
+                            <span className="ml-2 text-[10px] font-bold uppercase tracking-wider text-zinc-500 bg-zinc-800 px-1.5 py-0.5 rounded">T/F</span>
+                          )}
+                        </p>
+                        <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-violet-400 bg-violet-500/10 border border-violet-500/20 px-2 py-0.5 rounded-full whitespace-nowrap">
+                          {q.topic}
+                        </span>
+                      </div>
 
                       <div className="space-y-2">
                         {q.options.map((opt) => {
@@ -251,7 +328,7 @@ export default function QuizPage({ params }: { params: Promise<{ courseId: strin
                               onClick={() => handleSelect(q.id, opt.label)}
                               className={`w-full text-left flex items-center gap-3 px-4 py-3 rounded-lg border text-sm transition-all duration-100 ${optStyle} ${submitted ? "cursor-default" : "cursor-pointer"}`}
                             >
-                              <span className={`flex-shrink-0 w-6 h-6 rounded-full border flex items-center justify-center text-[11px] font-bold transition-colors ${
+                              <span className={`shrink-0 w-6 h-6 rounded-full border flex items-center justify-center text-[11px] font-bold transition-colors ${
                                 submitted
                                   ? isCorrectOpt ? "border-emerald-400 text-emerald-400"
                                     : isChosen ? "border-red-400 text-red-400"
@@ -296,10 +373,10 @@ export default function QuizPage({ params }: { params: Promise<{ courseId: strin
 
                   {!submitted ? (
                     <button
-                      disabled={!allAnswered}
-                      onClick={() => setSubmitted(true)}
+                      disabled={!allAnswered || submitting}
+                      onClick={handleSubmit}
                       className={`flex items-center gap-2 px-8 py-2.5 rounded-xl text-sm font-bold transition-all ${
-                        allAnswered ? "bg-violet-600 hover:bg-violet-500 text-white" : "bg-zinc-800 text-zinc-600 cursor-not-allowed"
+                        allAnswered && !submitting ? "bg-violet-600 hover:bg-violet-500 text-white" : "bg-zinc-800 text-zinc-600 cursor-not-allowed"
                       }`}
                     >
                       Submit Answers

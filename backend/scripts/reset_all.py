@@ -18,8 +18,14 @@ def reset_pinecone():
     print("🌲 Resetting Pinecone...")
     from app.services.pinecone_service import _get_index
     index = _get_index()
-    index.delete(delete_all=True)
-    print("   ✅ All vectors deleted")
+    try:
+        index.delete(delete_all=True)
+        print("   ✅ All vectors deleted")
+    except Exception as e:
+        if "Namespace not found" in str(e) or "404" in str(e):
+            print("   ℹ️  Pinecone index already empty, skipping")
+        else:
+            raise
 
 
 def reset_s3():
@@ -42,7 +48,8 @@ def reset_database():
     print("🗄️  Resetting database...")
     from app.core.database import sync_engine, Base
     from app.models.models import (  # noqa: F401
-        User, Course, Note, NoteContent, Quiz, Summary, quiz_notes,
+        User, Course, UserCourse, Note, NoteContent,
+        Quiz, QuizAttempt, QuestionAttempt, Summary, quiz_notes,
     )
     Base.metadata.drop_all(bind=sync_engine)
     Base.metadata.create_all(bind=sync_engine)

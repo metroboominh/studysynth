@@ -59,11 +59,13 @@ const FILE_ICON = (
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export default function CoursePage({ params }: { params: Promise<{ courseId: string }> }) {
+  // Must be first — use() can suspend, so call it before any other hooks
+  const { courseId: rawId } = use(params);
+  const courseId = parseInt(rawId, 10);
+
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
-  const { courseId: rawId } = use(params);
-  const courseId = parseInt(rawId, 10);
 
   const [activeTab, setActiveTab] = useState<Tab>(
     (searchParams.get("tab") as Tab) ?? "overview"

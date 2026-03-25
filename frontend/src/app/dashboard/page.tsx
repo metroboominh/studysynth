@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   API_BASE,
   authHeaders,
+  extractDetail,
   fetchMe,
   fetchEnrolledCourses,
   fetchAvailableCourses,
@@ -123,7 +124,7 @@ export default function DashboardPage() {
     try {
       const res = await fetch(`${API_BASE}/courses/`, {
         method: "POST",
-        headers: authHeaders() as Record<string, string>,
+        headers: { ...authHeaders(), "Content-Type": "application/json" } as Record<string, string>,
         body: JSON.stringify({ title: trimmed }),
       });
 
@@ -142,7 +143,7 @@ export default function DashboardPage() {
           setCourseError("Course already exists. Find it in the list and click Join.");
           setSearchQuery(trimmed);
         } else {
-          setCourseError(err.detail ?? "Failed to add course");
+          setCourseError(extractDetail(err, "Failed to add course"));
         }
       }
     } catch {
@@ -178,7 +179,7 @@ export default function DashboardPage() {
       if (res.status === 401) { localStorage.removeItem("token"); router.push("/login"); return; }
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        setUploadError(err.detail ?? "Upload failed.");
+        setUploadError(extractDetail(err, "Upload failed."));
         return;
       }
       router.push(`/course/${selectedCourse.id}`);

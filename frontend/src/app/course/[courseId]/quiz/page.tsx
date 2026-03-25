@@ -124,7 +124,7 @@ export default function QuizPage({ params }: { params: Promise<{ courseId: strin
 
           res = await fetch(`${API_BASE}/quizzes/generate`, {
             method: "POST",
-            headers: authHeaders() as Record<string, string>,
+            headers: { ...authHeaders(), "Content-Type": "application/json" } as Record<string, string>,
             body: JSON.stringify({
               course_id: courseId,
               note_ids: noteIds,

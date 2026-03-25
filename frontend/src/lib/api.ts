@@ -9,6 +9,15 @@ export function authHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+/** Safely extract a string message from a FastAPI error response body. */
+export function extractDetail(err: Record<string, unknown>, fallback = "Request failed"): string {
+  const detail = err.detail;
+  if (Array.isArray(detail)) {
+    return detail.map((e: { msg?: string }) => e.msg ?? String(e)).join(", ");
+  }
+  return (detail as string | undefined) ?? fallback;
+}
+
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -21,7 +30,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail ?? `Request failed: ${res.status}`);
+    throw new Error(extractDetail(err, `Request failed: ${res.status}`));
   }
   return res.json();
 }

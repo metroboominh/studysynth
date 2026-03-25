@@ -2,25 +2,23 @@
 
 import { use, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import dynamic from "next/dynamic";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   API_BASE,
   authHeaders,
+  extractDetail,
   fetchMe,
   fetchCourse,
   fetchNotes,
   fetchQuizzes,
   fetchTopicStats,
   fetchAdminStats,
-  type Course as ApiCourse,
+  type Course,
   type ApiNote,
   type ApiQuiz,
   type TopicStat,
   type StudentStats,
 } from "../../../lib/api";
-
-const MarkdownContent = dynamic(() => import("./MarkdownContent"), { ssr: false });
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -76,12 +74,6 @@ export default function CoursePage({ params }: { params: Promise<{ courseId: str
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Summary state (per note)
-  const [summaries, setSummaries] = useState<Record<number, string>>({});
-  const [loadingSummary, setLoadingSummary] = useState<Record<number, boolean>>({});
-  const [summaryErrors, setSummaryErrors] = useState<Record<number, string>>({});
-  const [expandedSummary, setExpandedSummary] = useState<number | null>(null);
 
   // Quiz note selection
   const [selectedNoteIds, setSelectedNoteIds] = useState<Set<number>>(new Set());
@@ -184,7 +176,7 @@ export default function CoursePage({ params }: { params: Promise<{ courseId: str
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        setUploadError(err.detail ?? "Upload failed.");
+        setUploadError(extractDetail(err, "Upload failed."));
       } else {
         await queryClient.invalidateQueries({ queryKey: ["notes", courseId] });
       }
@@ -193,36 +185,6 @@ export default function CoursePage({ params }: { params: Promise<{ courseId: str
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
-    }
-  };
-
-  // ── Summary handler ───────────────────────────────────────────────────────
-
-  const fetchSummary = async (noteId: number) => {
-    if (summaries[noteId]) {
-      setExpandedSummary((prev) => (prev === noteId ? null : noteId));
-      return;
-    }
-
-    setExpandedSummary(noteId);
-    setLoadingSummary((prev) => ({ ...prev, [noteId]: true }));
-    setSummaryErrors((prev) => ({ ...prev, [noteId]: "" }));
-
-    try {
-      const res = await fetch(`${API_BASE}/notes/${noteId}/summary`, {
-        headers: authHeaders(),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        setSummaryErrors((prev) => ({ ...prev, [noteId]: err.detail ?? "Failed to load summary." }));
-      } else {
-        const data = await res.json();
-        setSummaries((prev) => ({ ...prev, [noteId]: data.content }));
-      }
-    } catch {
-      setSummaryErrors((prev) => ({ ...prev, [noteId]: "Network error." }));
-    } finally {
-      setLoadingSummary((prev) => ({ ...prev, [noteId]: false }));
     }
   };
 

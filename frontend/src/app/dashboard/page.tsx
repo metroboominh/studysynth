@@ -1,32 +1,17 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
-
-function authHeaders() {
-  const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
-  return {
-    "Content-Type": "application/json",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  };
-}
-
-interface Course {
-  id: number;
-  title: string;
-  created_by: number | null;
-  created_at: string;
-}
-
-interface AvailableCourse {
-  id: number;
-  title: string;
-  created_at: string;
-  enrolled: boolean;
-  member_count: number;
-}
+import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  API_BASE,
+  authHeaders,
+  fetchMe,
+  fetchEnrolledCourses,
+  fetchAvailableCourses,
+  type Course,
+  type AvailableCourse,
+} from "../../lib/api";
 
 const NAV_ICONS = {
   home: (
@@ -39,11 +24,8 @@ const NAV_ICONS = {
 
 export default function DashboardPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
 
-  const [userName, setUserName] = useState<string>("");
-  const [enrolledCourses, setEnrolledCourses] = useState<Course[]>([]);
-  const [availableCourses, setAvailableCourses] = useState<AvailableCourse[]>([]);
-  const [loadingCourses, setLoadingCourses] = useState(true);
   const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -61,49 +43,29 @@ export default function DashboardPage() {
   const dropdownRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const fetchData = useCallback(async () => {
-    const headers = authHeaders() as Record<string, string>;
-    if (!headers.Authorization) { router.push("/login"); return; }
+  const { data: me } = useQuery({ queryKey: ["me"], queryFn: fetchMe });
+  const { data: enrolledData, isLoading: loadingCourses } = useQuery<Course[]>({
+    queryKey: ["enrolled-courses"],
+    queryFn: fetchEnrolledCourses,
+  });
+  const enrolledCourses: Course[] = enrolledData ?? [];
 
-    try {
-      const [enrolledRes, availableRes, meRes] = await Promise.all([
-        fetch(`${API_BASE}/courses/`, { headers }),
-        fetch(`${API_BASE}/courses/available`, { headers }),
-        fetch(`${API_BASE}/auth/me`, { headers }),
-      ]);
+  const { data: availableData } = useQuery<AvailableCourse[]>({
+    queryKey: ["available-courses"],
+    queryFn: fetchAvailableCourses,
+  });
+  const availableCourses: AvailableCourse[] = availableData ?? [];
 
-      if (enrolledRes.status === 401) {
-        localStorage.removeItem("token");
-        router.push("/login");
-        return;
-      }
-
-      const [enrolled, available, me] = await Promise.all([
-        enrolledRes.ok ? enrolledRes.json() : [],
-        availableRes.ok ? availableRes.json() : [],
-        meRes.ok ? meRes.json() : null,
-      ]);
-
-      if (me?.is_teacher) {
-        router.replace("/teacher");
-        return;
-      }
-
-      setEnrolledCourses(enrolled);
-      setAvailableCourses(available);
-      if (me) setUserName(me.full_name ?? "there");
-    } catch {
-      // silently fail
-    } finally {
-      setLoadingCourses(false);
+  // Redirect unauthenticated users and teachers
+  useEffect(() => {
+    if (typeof window !== "undefined" && !localStorage.getItem("token")) {
+      router.push("/login");
     }
   }, [router]);
 
   useEffect(() => {
-    const token = localStorage.getItem("token");
-    if (!token) { router.push("/login"); return; }
-    fetchData();
-  }, [fetchData]);
+    if (me?.is_teacher) router.replace("/teacher");
+  }, [me, router]);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -137,13 +99,11 @@ export default function DashboardPage() {
     try {
       const res = await fetch(`${API_BASE}/courses/${courseId}/enroll`, {
         method: "POST",
-        headers: authHeaders() as Record<string, string>,
+        headers: authHeaders(),
       });
       if (res.ok) {
-        await fetchData();
-        // Select the just-joined course
-        const joined = enrolledCourses.find((c) => c.id === courseId);
-        if (joined) handleSelectCourse(joined);
+        await queryClient.invalidateQueries({ queryKey: ["enrolled-courses"] });
+        await queryClient.invalidateQueries({ queryKey: ["available-courses"] });
       }
     } finally {
       setJoiningCourseId(null);
@@ -169,7 +129,8 @@ export default function DashboardPage() {
 
       if (res.ok) {
         const newCourse: Course = await res.json();
-        await fetchData();
+        await queryClient.invalidateQueries({ queryKey: ["enrolled-courses"] });
+        await queryClient.invalidateQueries({ queryKey: ["available-courses"] });
         handleSelectCourse(newCourse);
         setNewCourseName("");
         setShowNewCourseInput(false);
@@ -234,7 +195,7 @@ export default function DashboardPage() {
     router.push("/login");
   };
 
-  const firstName = userName ? userName.split(" ")[0] : "there";
+  const firstName = me?.full_name ? me.full_name.split(" ")[0] : "there";
 
   return (
     <div className="flex min-h-screen bg-black text-white" style={{ fontFamily: "'Poppins', sans-serif" }}>

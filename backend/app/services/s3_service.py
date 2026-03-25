@@ -53,6 +53,23 @@ def upload_file_to_s3(
     return url
 
 
+def generate_presigned_url(s3_url: str, expires_in: int = 3600) -> str:
+    """
+    Generate a presigned URL for a private S3 object.
+    expires_in: seconds until the URL expires (default 1 hour).
+    """
+    bucket = settings.AWS_S3_BUCKET_NAME
+    prefix = f"https://{bucket}.s3.{settings.AWS_S3_REGION}.amazonaws.com/"
+    key = s3_url.replace(prefix, "")
+
+    client = _get_s3_client()
+    return client.generate_presigned_url(
+        "get_object",
+        Params={"Bucket": bucket, "Key": key},
+        ExpiresIn=expires_in,
+    )
+
+
 def download_file_from_s3(s3_url: str) -> bytes:
     """
     Download a file from S3 given its full URL.

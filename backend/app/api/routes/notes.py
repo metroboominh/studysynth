@@ -14,7 +14,7 @@ from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.models import Course, Note, NoteContent, NoteStatus, Summary, User, UserCourse  # noqa: F401
 from app.schemas.schemas import NoteResponse, NoteUploadResponse, SummaryResponse
-from app.services.s3_service import upload_file_to_s3
+from app.services.s3_service import upload_file_to_s3, generate_presigned_url
 from app.services.openai_service import async_generate_summary
 from app.tasks.ingestion import process_note
 
@@ -95,6 +95,25 @@ async def list_notes(
         .order_by(Note.created_at.desc())
     )
     return result.scalars().all()
+
+
+@router.get("/{note_id}/pdf-url")
+async def get_note_pdf_url(
+    note_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Return a short-lived presigned S3 URL to download the PDF."""
+    result = await db.execute(
+        select(Note).where(Note.id == note_id, Note.user_id == current_user.id)
+    )
+    note = result.scalar_one_or_none()
+    if note is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Note not found")
+    if not note.s3_url:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No PDF for this note")
+    await _require_enrolled(db, current_user.id, note.course_id)
+    return {"url": generate_presigned_url(note.s3_url)}
 
 
 @router.get("/{note_id}", response_model=NoteResponse)

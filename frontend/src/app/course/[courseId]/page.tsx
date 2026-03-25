@@ -1,59 +1,30 @@
 "use client";
 
-import { use, useCallback, useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { use, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  API_BASE,
+  authHeaders,
+  fetchMe,
+  fetchCourse,
+  fetchNotes,
+  fetchQuizzes,
+  fetchTopicStats,
+  fetchAdminStats,
+  type Course as ApiCourse,
+  type ApiNote,
+  type ApiQuiz,
+  type TopicStat,
+  type StudentStats,
+} from "../../../lib/api";
 
 const MarkdownContent = dynamic(() => import("./MarkdownContent"), { ssr: false });
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
-
-function authHeaders() {
-  const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 type Tab = "overview" | "materials" | "notes" | "quiz" | "admin";
-
-interface ApiCourse {
-  id: number;
-  title: string;
-  created_by: number | null;
-  created_at: string;
-}
-
-interface StudentStats {
-  user_id: number;
-  full_name: string | null;
-  email: string;
-  topic_stats: TopicStat[];
-}
-
-interface ApiNote {
-  id: number;
-  course_id: number;
-  title: string;
-  s3_url: string | null;
-  status: "processing" | "ready" | "error";
-  created_at: string;
-}
-
-interface ApiQuiz {
-  quiz_id: number;
-  course_id: number;
-  note_ids: number[];
-  questions: Record<string, unknown>[];
-  created_at: string;
-}
-
-interface TopicStat {
-  topic: string;
-  total: number;
-  correct: number;
-  accuracy: number;
-}
 
 interface AttemptQuestion {
   question_index: number;
@@ -89,19 +60,14 @@ const FILE_ICON = (
 
 export default function CoursePage({ params }: { params: Promise<{ courseId: string }> }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const queryClient = useQueryClient();
   const { courseId: rawId } = use(params);
   const courseId = parseInt(rawId, 10);
 
-  const [isTeacher, setIsTeacher] = useState(false);
-  const [course, setCourse] = useState<ApiCourse | null>(null);
-  const [notes, setNotes] = useState<ApiNote[]>([]);
-  const [quizzes, setQuizzes] = useState<ApiQuiz[]>([]);
-  const [topicStats, setTopicStats] = useState<TopicStat[]>([]);
-  const [adminStats, setAdminStats] = useState<StudentStats[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<Tab>("overview");
-
+  const [activeTab, setActiveTab] = useState<Tab>(
+    (searchParams.get("tab") as Tab) ?? "overview"
+  );
   const [userMenuOpen, setUserMenuOpen] = useState(false);
 
   // Upload state
@@ -130,7 +96,7 @@ export default function CoursePage({ params }: { params: Promise<{ courseId: str
     setLoadingAttempts((prev) => ({ ...prev, [quizId]: true }));
     try {
       const res = await fetch(`${API_BASE}/quizzes/${quizId}/attempts`, {
-        headers: authHeaders() as Record<string, string>,
+        headers: authHeaders(),
       });
       if (res.ok) {
         const data: AttemptDetail[] = await res.json();
@@ -141,67 +107,52 @@ export default function CoursePage({ params }: { params: Promise<{ courseId: str
     }
   };
 
-  const fetchData = useCallback(async () => {
-    const headers = authHeaders() as Record<string, string>;
-    if (!headers.Authorization) {
+  // ── Data fetching ─────────────────────────────────────────────────────────
+
+  const { data: me } = useQuery({ queryKey: ["me"], queryFn: fetchMe });
+  const { data: course, isLoading: loadingCourse, isError: courseError } = useQuery({
+    queryKey: ["course", courseId],
+    queryFn: () => fetchCourse(courseId),
+  });
+  const { data: notesData } = useQuery<ApiNote[]>({
+    queryKey: ["notes", courseId],
+    queryFn: () => fetchNotes(courseId),
+  });
+  const notes: ApiNote[] = notesData ?? [];
+
+  const { data: quizzesData } = useQuery<ApiQuiz[]>({
+    queryKey: ["quizzes", courseId],
+    queryFn: () => fetchQuizzes(courseId),
+  });
+  const quizzes: ApiQuiz[] = quizzesData ?? [];
+
+  const { data: topicStatsData } = useQuery<TopicStat[]>({
+    queryKey: ["topic-stats", courseId],
+    queryFn: () => fetchTopicStats(courseId),
+  });
+  const topicStats: TopicStat[] = topicStatsData ?? [];
+
+  const { data: adminStatsData } = useQuery<StudentStats[]>({
+    queryKey: ["admin-stats", courseId],
+    queryFn: () => fetchAdminStats(courseId),
+    enabled: !!me?.is_teacher,
+  });
+  const adminStats: StudentStats[] = adminStatsData ?? [];
+
+  const loading = loadingCourse;
+  const error = courseError ? "Course not found." : null;
+  const isTeacher = !!me?.is_teacher;
+
+  // Auth and role guards
+  useEffect(() => {
+    if (typeof window !== "undefined" && !localStorage.getItem("token")) {
       router.push("/login");
-      return;
     }
-
-    try {
-      const [meRes, courseRes, notesRes, quizzesRes, statsRes] = await Promise.all([
-        fetch(`${API_BASE}/auth/me`, { headers }),
-        fetch(`${API_BASE}/courses/${courseId}`, { headers }),
-        fetch(`${API_BASE}/notes/?course_id=${courseId}`, { headers }),
-        fetch(`${API_BASE}/quizzes/?course_id=${courseId}`, { headers }),
-        fetch(`${API_BASE}/courses/${courseId}/topic-stats`, { headers }),
-      ]);
-
-      if (courseRes.status === 401) {
-        localStorage.removeItem("token");
-        router.push("/login");
-        return;
-      }
-      if (!courseRes.ok) {
-        setError("Course not found.");
-        return;
-      }
-
-      const [meData, courseData, notesData, quizzesData, statsData] = await Promise.all([
-        meRes.ok ? meRes.json() : {},
-        courseRes.json(),
-        notesRes.ok ? notesRes.json() : [],
-        quizzesRes.ok ? quizzesRes.json() : [],
-        statsRes.ok ? statsRes.json() : [],
-      ]);
-
-      const teacher = !!meData?.is_teacher;
-      if (teacher) {
-        router.replace("/teacher");
-        return;
-      }
-      setIsTeacher(teacher);
-      setCourse(courseData);
-      setNotes(notesData);
-      setQuizzes(quizzesData);
-      setTopicStats(statsData);
-
-      if (teacher) {
-        const adminRes = await fetch(`${API_BASE}/courses/${courseId}/admin-stats`, { headers });
-        if (adminRes.ok) setAdminStats(await adminRes.json());
-      }
-    } catch {
-      setError("Failed to load course.");
-    } finally {
-      setLoading(false);
-    }
-  }, [courseId, router]);
+  }, [router]);
 
   useEffect(() => {
-    const token = localStorage.getItem("token");
-    if (!token) { router.push("/login"); return; }
-    fetchData();
-  }, [fetchData]);
+    if (me?.is_teacher) router.replace("/teacher");
+  }, [me, router]);
 
   // ── Upload handler ────────────────────────────────────────────────────────
 
@@ -233,7 +184,7 @@ export default function CoursePage({ params }: { params: Promise<{ courseId: str
         const err = await res.json().catch(() => ({}));
         setUploadError(err.detail ?? "Upload failed.");
       } else {
-        await fetchData(); // refresh notes list
+        await queryClient.invalidateQueries({ queryKey: ["notes", courseId] });
       }
     } catch {
       setUploadError("Network error. Please try again.");
@@ -257,7 +208,7 @@ export default function CoursePage({ params }: { params: Promise<{ courseId: str
 
     try {
       const res = await fetch(`${API_BASE}/notes/${noteId}/summary`, {
-        headers: authHeaders() as Record<string, string>,
+        headers: authHeaders(),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -560,9 +511,9 @@ export default function CoursePage({ params }: { params: Promise<{ courseId: str
           {/* ── NOTES (summaries) ── */}
           {activeTab === "notes" && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-base font-semibold text-zinc-200">{readyNotes.length} AI-ready {readyNotes.length === 1 ? "note" : "notes"}</h2>
-              </div>
+              <h2 className="text-base font-semibold text-zinc-200">
+                {readyNotes.length} AI-ready {readyNotes.length === 1 ? "note" : "notes"}
+              </h2>
 
               {readyNotes.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-zinc-700 bg-zinc-900/50 p-12 flex flex-col items-center gap-4 text-center">
@@ -572,44 +523,24 @@ export default function CoursePage({ params }: { params: Promise<{ courseId: str
                   </p>
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="rounded-xl border border-zinc-800 bg-zinc-900 overflow-hidden divide-y divide-zinc-800">
                   {readyNotes.map((note) => (
-                    <div key={note.id} className="rounded-xl border border-zinc-800 bg-zinc-900 overflow-hidden transition-colors hover:border-zinc-700">
-                      <div className="flex items-center justify-between px-5 py-4">
-                        <div className="flex items-center gap-3 min-w-0">
-                          {FILE_ICON}
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-white truncate">{note.title}</p>
-                            <p className="text-xs text-zinc-500 mt-0.5">{new Date(note.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</p>
-                          </div>
-                        </div>
-                        <button
-                          onClick={() => fetchSummary(note.id)}
-                          className="ml-4 shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600/15 border border-violet-500/30 text-violet-400 text-xs font-medium hover:bg-violet-600/25 transition"
-                        >
-                          {loadingSummary[note.id] ? (
-                            <svg className="w-3 h-3 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>
-                          ) : expandedSummary === note.id ? (
-                            <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round"><polyline points="18 15 12 9 6 15" /></svg>
-                          ) : (
-                            <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
-                          )}
-                          {expandedSummary === note.id ? "Hide Summary" : "View Summary"}
-                        </button>
+                    <button
+                      key={note.id}
+                      onClick={() => router.push(`/course/${courseId}/note/${note.id}`)}
+                      className="w-full flex items-center gap-3 px-5 py-4 hover:bg-zinc-800/50 transition text-left"
+                    >
+                      {FILE_ICON}
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-white truncate">{note.title}</p>
+                        <p className="text-xs text-zinc-500 mt-0.5">
+                          {new Date(note.created_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+                        </p>
                       </div>
-
-                      {expandedSummary === note.id && (
-                        <div className="border-t border-zinc-800 px-5 py-4">
-                          {loadingSummary[note.id] ? (
-                            <p className="text-sm text-zinc-500">Generating summary…</p>
-                          ) : summaryErrors[note.id] ? (
-                            <p className="text-sm text-red-400">{summaryErrors[note.id]}</p>
-                          ) : (
-                            <MarkdownContent content={summaries[note.id]} />
-                          )}
-                        </div>
-                      )}
-                    </div>
+                      <svg className="w-4 h-4 text-zinc-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                        <line x1={5} y1={12} x2={19} y2={12} /><polyline points="12 5 19 12 12 19" />
+                      </svg>
+                    </button>
                   ))}
                 </div>
               )}

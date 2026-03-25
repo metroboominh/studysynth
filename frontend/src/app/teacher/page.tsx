@@ -1,34 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
-
-function authHeaders() {
-  const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
-
-interface Course {
-  id: number;
-  title: string;
-  created_at: string;
-}
-
-interface TopicStat {
-  topic: string;
-  total: number;
-  correct: number;
-  accuracy: number;
-}
-
-interface StudentStats {
-  user_id: number;
-  full_name: string | null;
-  email: string;
-  topic_stats: TopicStat[];
-}
+import { useQuery } from "@tanstack/react-query";
+import {
+  API_BASE,
+  authHeaders,
+  fetchMe,
+  fetchEnrolledCourses,
+  type Course,
+  type StudentStats,
+} from "../../lib/api";
 
 interface AggregatedTopic {
   topic: string;
@@ -93,45 +75,27 @@ function AccuracyBar({ accuracy }: { accuracy: number }) {
 
 export default function TeacherDashboard() {
   const router = useRouter();
-  const [courses, setCourses] = useState<Course[]>([]);
   const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
   const [rawStats, setRawStats] = useState<StudentStats[]>([]);
-  const [loadingCourses, setLoadingCourses] = useState(true);
   const [loadingStats, setLoadingStats] = useState(false);
 
-  const fetchCourses = useCallback(async () => {
-    const headers = authHeaders() as Record<string, string>;
-    if (!headers.Authorization) { router.push("/login"); return; }
+  const { data: me } = useQuery({ queryKey: ["me"], queryFn: fetchMe });
+  const { data: coursesData, isLoading: loadingCourses } = useQuery<Course[]>({
+    queryKey: ["enrolled-courses"],
+    queryFn: fetchEnrolledCourses,
+  });
+  const courses: Course[] = coursesData ?? [];
 
-    try {
-      const [meRes, coursesRes] = await Promise.all([
-        fetch(`${API_BASE}/auth/me`, { headers }),
-        fetch(`${API_BASE}/courses/`, { headers }),
-      ]);
-
-      if (meRes.status === 401) {
-        localStorage.removeItem("token");
-        router.push("/login");
-        return;
-      }
-
-      const me = meRes.ok ? await meRes.json() : null;
-      if (!me?.is_teacher) { router.replace("/dashboard"); return; }
-
-      const data = coursesRes.ok ? await coursesRes.json() : [];
-      setCourses(data);
-    } catch {
-      // silently fail
-    } finally {
-      setLoadingCourses(false);
+  // Auth and role guards
+  useEffect(() => {
+    if (typeof window !== "undefined" && !localStorage.getItem("token")) {
+      router.push("/login");
     }
   }, [router]);
 
   useEffect(() => {
-    const token = localStorage.getItem("token");
-    if (!token) { router.push("/login"); return; }
-    fetchCourses();
-  }, [fetchCourses]);
+    if (me && !me.is_teacher) router.replace("/dashboard");
+  }, [me, router]);
 
   const handleSelectCourse = async (course: Course) => {
     setSelectedCourse(course);
@@ -139,7 +103,7 @@ export default function TeacherDashboard() {
     setLoadingStats(true);
     try {
       const res = await fetch(`${API_BASE}/courses/${course.id}/admin-stats`, {
-        headers: authHeaders() as Record<string, string>,
+        headers: authHeaders(),
       });
       if (res.ok) setRawStats(await res.json());
     } finally {
